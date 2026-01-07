@@ -20,8 +20,19 @@ Provide the class design of the same.
 import java.util.*;
 
 // ---------------- Enums ----------------
-enum ParkingSpotType { SMALL, MEDIUM, LARGE }
-enum VehicleType      { SMALL, MEDIUM, LARGE }
+enum ParkingSpotType {
+    SMALL(1), MEDIUM(2), LARGE(3);
+    private final int capacity;
+    ParkingSpotType(int capacity){ this.capacity = capacity; }
+    public int capacity(){ return capacity; }
+}
+
+enum VehicleType {
+    SMALL(1), MEDIUM(2), LARGE(3);
+    private final int required;
+    VehicleType(int required){ this.required = required; }
+    public int required(){ return required; }
+}
 
 // ---------------- Vehicle ----------------
 class Vehicle {
@@ -38,13 +49,14 @@ class Vehicle {
 }
 
 // ---------------- Parking Spots ----------------
-abstract class ParkingSpot {
+class ParkingSpot {
     private final int spotId;
     private final ParkingSpotType type;
     private boolean available = true;
     private Vehicle vehicle;
 
-    protected ParkingSpot(int spotId, ParkingSpotType type) {
+    // Make this public so we can instantiate directly
+    public ParkingSpot(int spotId, ParkingSpotType type) {
         this.spotId = spotId;
         this.type = type;
     }
@@ -54,35 +66,13 @@ abstract class ParkingSpot {
     public boolean isAvailable()         { return available; }
     public Vehicle getVehicle()          { return vehicle; }
 
-    public void park(Vehicle v) {
-        this.vehicle = v;
-        this.available = false;
-    }
-    public void free() {
-        this.vehicle = null;
-        this.available = true;
-    }
-}
-
-class SmallParkingSpot  extends ParkingSpot { 
-    public SmallParkingSpot (int spotId){ 
-        super(spotId, ParkingSpotType.SMALL ); 
-    } 
-}
-class MediumParkingSpot extends ParkingSpot { 
-    public MediumParkingSpot(int spotId){ 
-        super(spotId, ParkingSpotType.MEDIUM); 
-    } 
-}
-class LargeParkingSpot  extends ParkingSpot { 
-    public LargeParkingSpot (int spotId){
-        super(spotId, ParkingSpotType.LARGE );
-    }
+    public void park(Vehicle v) { vehicle = v; available = false; }
+    public void free()          { vehicle = null; available = true; }
 }
 
 // ---------------- Ticket ----------------
 class Ticket {
-    private final String id;                 // LOT-<lotCode>-<S|M|L>-<spotId>-<epoch>
+    private final String id;                 // "<lotCode>-<spotId>"
     private final String lotCode;
     private final String license;
     private final ParkingSpotType spotType;
@@ -98,13 +88,9 @@ class Ticket {
     }
 
     public static Ticket createTicket(String lotCode, Vehicle vehicle, ParkingSpot spot) {
-    // Simple ID: "<lotCode>-<spotId>"
         String id = lotCode + "-" + spot.getSpotId();
-        long ts = System.currentTimeMillis(); // keep if you store issuedAt
-        return new Ticket(id, lotCode, vehicle.getLicenseNumber(),
-                      spot.getType(), spot.getSpotId());
+        return new Ticket(id, lotCode, vehicle.getLicenseNumber(), spot.getType(), spot.getSpotId());
     }
-
 
     public String getId()                 { return id; }
     public String getLotCode()            { return lotCode; }
@@ -112,37 +98,26 @@ class Ticket {
     public ParkingSpotType getSpotType()  { return spotType; }
     public int getSpotId()                { return spotId; }
 
-    @Override public String toString() {
-        return id + " [" + license + " -> " + spotType + ":" + spotId + "]";
+    @Override
+    public String toString() {
+        return spotType + ":" + spotId + " (" + id + ", LIC=" + license + ")";
     }
 }
 
 // ---------------- Parking Lot ----------------
 class ParkingLot {
     private final String lotCode;
-
-    private final Deque<ParkingSpot> freeSmall  = new ArrayDeque<>();
-    private final Deque<ParkingSpot> freeMedium = new ArrayDeque<>();
-    private final Deque<ParkingSpot> freeLarge  = new ArrayDeque<>();
-
+    private final List<ParkingSpot> spots = new ArrayList<>();
     private final Map<String, ParkingSpot> ticketToSpot = new HashMap<>();
 
-    public ParkingLot(String lotCode) {
-        this.lotCode = lotCode;
-    }
+    public ParkingLot(String lotCode) { this.lotCode = lotCode; }
 
-    public void addSpot(ParkingSpot spot) {
-        switch (spot.getType()) {
-            case SMALL  -> freeSmall.addLast(spot);
-            case MEDIUM -> freeMedium.addLast(spot);
-            case LARGE  -> freeLarge.addLast(spot);
-        }
-    }
+    public void addSpot(ParkingSpot spot) { spots.add(spot); }
 
     // Returns a Ticket if parked, or null if no suitable space.
     public Ticket parkVehicle(Vehicle vehicle) {
         ParkingSpot spot = allocateSpot(vehicle.getType());
-        if (spot == null) return null;          // reject if not available
+        if (spot == null) return null;
 
         spot.park(vehicle);
         Ticket t = Ticket.createTicket(lotCode, vehicle, spot);
@@ -153,50 +128,39 @@ class ParkingLot {
     // Returns true if successfully unparked.
     public boolean unpark(String ticketId) {
         ParkingSpot spot = ticketToSpot.remove(ticketId);
-        if (spot == null) return false;         // invalid ticket
-
+        if (spot == null) return false;
         spot.free();
-        switch (spot.getType()) {
-            case SMALL  -> freeSmall.addLast(spot);
-            case MEDIUM -> freeMedium.addLast(spot);
-            case LARGE  -> freeLarge.addLast(spot);
-        }
         return true;
     }
 
-    private ParkingSpot allocateSpot(VehicleType size) {
-        // Smallest suitable area first
-        switch (size) {
-            case SMALL -> {
-                if (!freeSmall.isEmpty())  return freeSmall.pollFirst();
-                if (!freeMedium.isEmpty()) return freeMedium.pollFirst();
-                if (!freeLarge.isEmpty())  return freeLarge.pollFirst();
-                return null;
-            }
-            case MEDIUM -> {
-                if (!freeMedium.isEmpty()) return freeMedium.pollFirst();
-                if (!freeLarge.isEmpty())  return freeLarge.pollFirst();
-                return null;
-            }
-            case LARGE -> {
-                if (!freeLarge.isEmpty())  return freeLarge.pollFirst();
-                return null;
+    private ParkingSpot allocateSpot(VehicleType vehicleType) {
+        // Choose the smallest-capacity available spot that can fit the vehicle
+        ParkingSpot best = null;
+        int need = vehicleType.required();
+        for (ParkingSpot s : spots) {
+            if (!s.isAvailable()) continue;
+            int cap = s.getType().capacity();
+            if (cap >= need) {
+                if (best == null || cap < best.getType().capacity()
+                        || (cap == best.getType().capacity() && s.getSpotId() < best.getSpotId())) {
+                    best = s;
+                }
             }
         }
-        return null;
+        return best;
     }
 }
 
 // ---------------- Simple Test Harness ----------------
 public class Demo {
-    public static void main(String[] args) throws InterruptedException {
+    public static void main(String[] args) {
         ParkingLot lot = new ParkingLot("P1");
 
         // Add spots (ids are unique within their area)
-        lot.addSpot(new SmallParkingSpot(1));
-        lot.addSpot(new SmallParkingSpot(2));
-        lot.addSpot(new MediumParkingSpot(1));
-        lot.addSpot(new LargeParkingSpot(1));
+        lot.addSpot(new ParkingSpot(1, ParkingSpotType.SMALL));
+        lot.addSpot(new ParkingSpot(2, ParkingSpotType.SMALL));
+        lot.addSpot(new ParkingSpot(1, ParkingSpotType.MEDIUM));
+        lot.addSpot(new ParkingSpot(1, ParkingSpotType.LARGE));
 
         // Vehicles
         Vehicle vS1 = new Vehicle("SM-111", VehicleType.SMALL);
@@ -238,18 +202,4 @@ public class Demo {
         System.out.println("Parked: " + tS4); // expect SMALL:1 (reused)
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
